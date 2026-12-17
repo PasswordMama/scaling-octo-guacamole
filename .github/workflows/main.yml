@@ -1,0 +1,43 @@
+name: build
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Extract the zip(s) and build
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "::error::No .zip found in the top folder of the repository"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/jars"
+          for zip in "${zips[@]}"; do
+            dir="$RUNNER_TEMP/src/${zip%.zip}"
+            mkdir -p "$dir"
+            unzip -q -o "$zip" -d "$dir"
+            settings=$(find "$dir" -name settings.gradle -not -path '*/__MACOSX/*' | head -n 1)
+            if [ -z "$settings" ]; then
+              echo "::error::$zip has no settings.gradle, so it is not a mod project"
+              exit 1
+            fi
+            project=$(dirname "$settings")
+            echo "Building $zip"
+            (cd "$project" && bash gradlew build --no-daemon)
+            find "$project/build/libs" -name '*.jar' ! -name '*-sources.jar' -exec cp {} "$RUNNER_TEMP/jars/" \;
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod-jar
+          path: ${{ runner.temp }}/jars/*.jar
+          if-no-files-found: error
